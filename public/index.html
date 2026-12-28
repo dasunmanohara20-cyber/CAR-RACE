@@ -2,175 +2,673 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>Car Race</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D Car Race</title>
 <style>
-  body { margin: 0; background: #111; color: #fff; font-family: sans-serif; text-align: center; }
-  canvas { background: #2d6a3e; display: block; margin: 10px auto; border: 3px solid #fff; }
-  #hud { font-size: 18px; margin: 6px; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1020; font-family: Arial, sans-serif; color: #fff; }
+  canvas#c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #menu { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(circle at 50% 30%, #1d2b64, #0b1020 70%); z-index: 10; }
+  #panel { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.2); border-radius: 16px;
+    padding: 22px 28px; width: 560px; max-width: 94vw; text-align: center; backdrop-filter: blur(6px); }
+  h1 { margin: 0 0 4px; font-size: 34px; letter-spacing: 2px; }
+  .sub { opacity: .7; margin-bottom: 14px; }
+  label { display: block; text-align: left; margin: 10px 0 4px; font-size: 13px; opacity: .8; }
+  input[type=text] { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 8px; border: none; font-size: 16px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .opt { flex: 1; min-width: 90px; padding: 10px 6px; border-radius: 10px; background: rgba(255,255,255,0.1);
+    border: 2px solid transparent; cursor: pointer; font-size: 14px; }
+  .opt.sel { border-color: #ffd23f; background: rgba(255,210,63,0.2); }
+  .swatch { width: 34px; height: 34px; border-radius: 50%; border: 3px solid transparent; cursor: pointer; }
+  .swatch.sel { border-color: #fff; }
+  #preview { width: 100%; height: 170px; border-radius: 12px; background: rgba(0,0,0,0.25); margin-top: 10px; }
+  #playBtn { margin-top: 14px; width: 100%; padding: 14px; font-size: 20px; font-weight: bold; border: none;
+    border-radius: 10px; background: #ffd23f; color: #222; cursor: pointer; }
+  #hud { position: fixed; top: 10px; left: 10px; z-index: 5; display: none; background: rgba(0,0,0,0.45);
+    padding: 10px 14px; border-radius: 10px; font-size: 15px; line-height: 1.5; min-width: 190px; }
+  #speed { position: fixed; bottom: 18px; right: 22px; z-index: 5; font-size: 38px; font-weight: bold; display: none;
+    text-shadow: 0 2px 6px #000; }
+  #big { position: fixed; top: 22%; width: 100%; text-align: center; font-size: 110px; font-weight: bold; z-index: 6;
+    text-shadow: 0 4px 14px #000; pointer-events: none; }
+  #msg { position: fixed; bottom: 18px; left: 0; width: 100%; text-align: center; z-index: 5; font-size: 18px;
+    text-shadow: 0 2px 6px #000; pointer-events: none; }
+  #startRace { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 6; display: none;
+    padding: 12px 22px; font-size: 18px; font-weight: bold; border: none; border-radius: 10px; background: #2ec4b6; cursor: pointer; }
+  #board { position: fixed; top: 30%; left: 50%; transform: translateX(-50%); z-index: 7; display: none;
+    background: rgba(0,0,0,0.7); padding: 18px 30px; border-radius: 14px; text-align: center; font-size: 20px; }
 </style>
 </head>
 <body>
-<div id="hud">Connecting...</div>
-<canvas id="game" width="800" height="640"></canvas>
+<canvas id="c"></canvas>
 
+<div id="menu">
+  <div id="panel">
+    <h1>TURBO RACE</h1>
+    <div class="sub">Online 3D racing</div>
+
+    <label>Your name</label>
+    <input type="text" id="nameInput" maxlength="12" placeholder="Type your name">
+
+    <label>Car</label>
+    <div class="row" id="carRow">
+      <div class="opt sel" data-car="sports">Sports</div>
+      <div class="opt" data-car="muscle">Muscle</div>
+      <div class="opt" data-car="rally">Rally</div>
+    </div>
+
+    <label>Color</label>
+    <div class="row" id="colorRow"></div>
+
+    <label>Driver</label>
+    <div class="row" id="driverRow"></div>
+
+    <canvas id="preview"></canvas>
+    <button id="playBtn">PLAY</button>
+  </div>
+</div>
+
+<div id="hud"></div>
+<div id="speed"></div>
+<div id="big"></div>
+<div id="msg"></div>
+<button id="startRace">START RACE</button>
+<div id="board"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="/socket.io/socket.io.js"></script>
 <script>
-const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d');
-const hud = document.getElementById('hud');
+// ---------- Basic setup ----------
 const socket = io();
+const COLORS = ['#e63946', '#2a9d8f', '#f4a261', '#457b9d', '#9b5de5', '#f15bb5', '#00bbf9', '#fee440', '#ffffff', '#222222'];
+const DRIVERS = [
+  { name: 'Rex',  helmet: '#d00000', skin: '#f1c27d' },
+  { name: 'Luna', helmet: '#7b2cbf', skin: '#8d5524' },
+  { name: 'Kai',  helmet: '#0077b6', skin: '#e0ac69' },
+  { name: 'Zoe',  helmet: '#2d6a4f', skin: '#c68642' },
+  { name: 'Bolt', helmet: '#ff9f1c', skin: '#ffdbac' }
+];
 
-let myId = null;
-let players = {};
+let chosen = { name: '', car: 'sports', color: COLORS[0], driver: 0 };
 
-// The track is a ring: drive between the inner and outer ovals.
-const CX = 400, CY = 320;
-const OUTER = { rx: 360, ry: 290 };
-const INNER = { rx: 200, ry: 140 };
+// ---------- Build a car from shapes ----------
+function buildCar(type, color, driverIdx) {
+  const g = new THREE.Group();
+  const paint = new THREE.MeshStandardMaterial({ color: color, metalness: 0.5, roughness: 0.35 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.8 });
+  const glass = new THREE.MeshStandardMaterial({ color: 0x9fd8ff, metalness: 0.9, roughness: 0.1 });
 
-function onTrack(x, y) {
-  const o = ((x - CX) / OUTER.rx) ** 2 + ((y - CY) / OUTER.ry) ** 2;
-  const i = ((x - CX) / INNER.rx) ** 2 + ((y - CY) / INNER.ry) ** 2;
-  return o <= 1 && i >= 1;
+  let len = 4.2, wid = 1.9, bodyH = 0.55, cabinH = 0.5, cabinLen = 1.8, cabinZ = -0.1, wheelR = 0.38;
+  if (type === 'muscle') { len = 4.6; wid = 2.0; bodyH = 0.7; cabinH = 0.55; cabinLen = 2.0; cabinZ = -0.3; wheelR = 0.42; }
+  if (type === 'rally')  { len = 4.0; wid = 1.9; bodyH = 0.7; cabinH = 0.65; cabinLen = 2.0; cabinZ = -0.1; wheelR = 0.46; }
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(wid, bodyH, len), paint);
+  body.position.y = wheelR + bodyH / 2;
+  body.castShadow = true;
+  g.add(body);
+
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(wid * 0.82, cabinH, cabinLen), glass);
+  cabin.position.set(0, wheelR + bodyH + cabinH / 2 - 0.02, cabinZ);
+  cabin.castShadow = true;
+  g.add(cabin);
+
+  // Hood stripe
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.02, len * 0.98),
+    new THREE.MeshStandardMaterial({ color: 0xffffff }));
+  stripe.position.set(0, wheelR + bodyH + 0.011, 0);
+  g.add(stripe);
+
+  // Spoiler for sports, roof rack light bar for rally, wide hood for muscle
+  if (type === 'sports') {
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(wid, 0.08, 0.5), dark);
+    wing.position.set(0, wheelR + bodyH + 0.55, -len / 2 + 0.2);
+    g.add(wing);
+    [-0.7, 0.7].forEach(x => {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.5, 0.1), dark);
+      post.position.set(x, wheelR + bodyH + 0.28, -len / 2 + 0.2);
+      g.add(post);
+    });
+  }
+  if (type === 'rally') {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.15, 0.25), new THREE.MeshStandardMaterial({ color: 0xffee88, emissive: 0xffee88, emissiveIntensity: 0.6 }));
+    bar.position.set(0, wheelR + bodyH + cabinH + 0.12, cabinZ + 0.6);
+    g.add(bar);
+  }
+  if (type === 'muscle') {
+    const scoop = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.15, 0.9), dark);
+    scoop.position.set(0, wheelR + bodyH + 0.08, len / 2 - 1.2);
+    g.add(scoop);
+  }
+
+  // Wheels
+  const wheelGeo = new THREE.CylinderGeometry(wheelR, wheelR, 0.35, 20);
+  wheelGeo.rotateZ(Math.PI / 2);
+  [[-1, 1], [1, 1], [-1, -1], [1, -1]].forEach(([sx, sz]) => {
+    const w = new THREE.Mesh(wheelGeo, dark);
+    w.position.set(sx * (wid / 2), wheelR, sz * (len / 2 - 0.85));
+    w.castShadow = true;
+    g.add(w);
+  });
+
+  // Headlights and tail lights
+  const head = new THREE.MeshStandardMaterial({ color: 0xffffcc, emissive: 0xffffaa, emissiveIntensity: 1 });
+  const tail = new THREE.MeshStandardMaterial({ color: 0xff2222, emissive: 0xff0000, emissiveIntensity: 0.8 });
+  [-0.65, 0.65].forEach(x => {
+    const h = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.2, 0.08), head);
+    h.position.set(x, wheelR + bodyH * 0.6, len / 2);
+    g.add(h);
+    const t = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.2, 0.08), tail);
+    t.position.set(x, wheelR + bodyH * 0.6, -len / 2);
+    g.add(t);
+  });
+
+  // Driver: head with helmet, seen through the glass
+  const d = DRIVERS[driverIdx % DRIVERS.length];
+  const head1 = new THREE.Mesh(new THREE.SphereGeometry(0.26, 16, 12), new THREE.MeshStandardMaterial({ color: d.skin }));
+  head1.position.set(0, wheelR + bodyH + cabinH * 0.55, cabinZ + 0.1);
+  g.add(head1);
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.6),
+    new THREE.MeshStandardMaterial({ color: d.helmet, metalness: 0.3, roughness: 0.4 }));
+  helmet.position.copy(head1.position);
+  helmet.position.y += 0.03;
+  g.add(helmet);
+
+  g.userData.wheelR = wheelR;
+  return g;
 }
 
-const me = { x: 400, y: 560, angle: 0, speed: 0, laps: 0, checkpoint: 0 };
+// ---------- Menu ----------
+const carRow = document.getElementById('carRow');
+const colorRow = document.getElementById('colorRow');
+const driverRow = document.getElementById('driverRow');
+COLORS.forEach((c, i) => {
+  const s = document.createElement('div');
+  s.className = 'swatch' + (i === 0 ? ' sel' : '');
+  s.style.background = c;
+  s.onclick = () => { chosen.color = c; [...colorRow.children].forEach(x => x.classList.remove('sel')); s.classList.add('sel'); updatePreview(); };
+  colorRow.appendChild(s);
+});
+DRIVERS.forEach((d, i) => {
+  const o = document.createElement('div');
+  o.className = 'opt' + (i === 0 ? ' sel' : '');
+  o.textContent = d.name;
+  o.onclick = () => { chosen.driver = i; [...driverRow.children].forEach(x => x.classList.remove('sel')); o.classList.add('sel'); updatePreview(); };
+  driverRow.appendChild(o);
+});
+[...carRow.children].forEach(o => {
+  o.onclick = () => { chosen.car = o.dataset.car; [...carRow.children].forEach(x => x.classList.remove('sel')); o.classList.add('sel'); updatePreview(); };
+});
+
+// Preview scene (spinning car in the menu)
+const pCanvas = document.getElementById('preview');
+const pRenderer = new THREE.WebGLRenderer({ canvas: pCanvas, antialias: true, alpha: true });
+const pScene = new THREE.Scene();
+const pCam = new THREE.PerspectiveCamera(40, 2.4, 0.1, 100);
+pCam.position.set(5.5, 3, 5.5);
+pCam.lookAt(0, 0.8, 0);
+pScene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 0.9));
+const pLight = new THREE.DirectionalLight(0xffffff, 0.9);
+pLight.position.set(5, 8, 4);
+pScene.add(pLight);
+let pCar = null;
+function updatePreview() {
+  if (pCar) pScene.remove(pCar);
+  pCar = buildCar(chosen.car, chosen.color, chosen.driver);
+  pScene.add(pCar);
+}
+updatePreview();
+function sizePreview() {
+  const w = pCanvas.clientWidth, h = pCanvas.clientHeight;
+  pRenderer.setSize(w, h, false);
+  pCam.aspect = w / h;
+  pCam.updateProjectionMatrix();
+}
+sizePreview();
+window.addEventListener('resize', sizePreview);
+let menuOpen = true;
+(function spin() {
+  if (!menuOpen) return;
+  if (pCar) pCar.rotation.y += 0.015;
+  pRenderer.render(pScene, pCam);
+  requestAnimationFrame(spin);
+})();
+
+// ---------- The 3D world ----------
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+scene.fog = new THREE.Fog(0x87ceeb, 120, 420);
+const camera = new THREE.PerspectiveCamera(65, 1, 0.1, 800);
+
+scene.add(new THREE.HemisphereLight(0xdfefff, 0x4a7c3a, 0.75));
+const sun = new THREE.DirectionalLight(0xfff2d6, 0.95);
+sun.position.set(80, 140, 60);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -90; sun.shadow.camera.right = 90;
+sun.shadow.camera.top = 90; sun.shadow.camera.bottom = -90;
+sun.shadow.camera.far = 400;
+scene.add(sun);
+scene.add(sun.target);
+
+// Ground
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), new THREE.MeshStandardMaterial({ color: 0x3f8f3a }));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// Track: an oval ring. Cars drive between the inner and outer edges.
+const TRACK = { rx: 150, rz: 100, half: 14 }; // centre line radii and half width
+function trackValue(x, z) {
+  // 0 on the centre line, 1 on the edge of the road
+  const r = Math.sqrt((x / TRACK.rx) ** 2 + (z / TRACK.rz) ** 2);
+  const dist = (r - 1) * Math.min(TRACK.rx, TRACK.rz);
+  return Math.abs(dist) / TRACK.half;
+}
+
+function ringShape(rx, rz, outerHalf, innerHalf) {
+  const shape = new THREE.Shape();
+  const steps = 120;
+  for (let i = 0; i <= steps; i++) {
+    const a = (i / steps) * Math.PI * 2;
+    const x = Math.cos(a) * (rx + outerHalf), y = Math.sin(a) * (rz + outerHalf);
+    if (i === 0) shape.moveTo(x, y); else shape.lineTo(x, y);
+  }
+  const hole = new THREE.Path();
+  for (let i = 0; i <= steps; i++) {
+    const a = (i / steps) * Math.PI * 2;
+    const x = Math.cos(a) * (rx - innerHalf), y = Math.sin(a) * (rz - innerHalf);
+    if (i === 0) hole.moveTo(x, y); else hole.lineTo(x, y);
+  }
+  shape.holes.push(hole);
+  return shape;
+}
+
+const road = new THREE.Mesh(new THREE.ShapeGeometry(ringShape(TRACK.rx, TRACK.rz, TRACK.half, TRACK.half), 60),
+  new THREE.MeshStandardMaterial({ color: 0x3b3b3f, roughness: 0.95 }));
+road.rotation.x = -Math.PI / 2;
+road.position.y = 0.02;
+road.receiveShadow = true;
+scene.add(road);
+
+// Red and white kerbs on both edges
+function kerbRing(offset, parity) {
+  const count = 160;
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * Math.PI * 2;
+    const cx = Math.cos(a), sz = Math.sin(a);
+    const px = cx * (TRACK.rx + offset), pz = sz * (TRACK.rz + offset);
+    const tx = -Math.sin(a) * TRACK.rx, tz = Math.cos(a) * TRACK.rz;
+    const k = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.12, 6.2),
+      new THREE.MeshStandardMaterial({ color: (i + parity) % 2 ? 0xdd2222 : 0xffffff }));
+    k.position.set(px, 0.07, pz);
+    k.rotation.y = Math.atan2(tx, tz);
+    k.receiveShadow = true;
+    scene.add(k);
+  }
+}
+kerbRing(TRACK.half + 0.6, 0);
+kerbRing(-TRACK.half - 0.6, 1);
+
+// Start line (at the bottom of the oval, where angle = PI/2 in z positive)
+const startLine = new THREE.Mesh(new THREE.PlaneGeometry(TRACK.half * 2, 3),
+  new THREE.MeshStandardMaterial({ color: 0xffffff }));
+startLine.rotation.x = -Math.PI / 2;
+startLine.position.set(0, 0.05, TRACK.rz);
+scene.add(startLine);
+for (let i = 0; i < 8; i++) {
+  const sq = new THREE.Mesh(new THREE.PlaneGeometry(TRACK.half / 4, 1.5), new THREE.MeshStandardMaterial({ color: 0x111111 }));
+  sq.rotation.x = -Math.PI / 2;
+  sq.position.set(-TRACK.half + (i + 0.5) * (TRACK.half / 4), 0.06, TRACK.rz + (i % 2 ? 0.75 : -0.75));
+  scene.add(sq);
+}
+
+// Trees outside and inside the track
+function addTree(x, z) {
+  const t = new THREE.Group();
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.7, 4, 8), new THREE.MeshStandardMaterial({ color: 0x6b4423 }));
+  trunk.position.y = 2;
+  trunk.castShadow = true;
+  t.add(trunk);
+  const leaves = new THREE.Mesh(new THREE.ConeGeometry(3, 7, 8), new THREE.MeshStandardMaterial({ color: 0x1f6b2e }));
+  leaves.position.y = 7;
+  leaves.castShadow = true;
+  t.add(leaves);
+  t.position.set(x, 0, z);
+  const s = 0.8 + Math.random() * 0.8;
+  t.scale.set(s, s, s);
+  scene.add(t);
+}
+for (let i = 0; i < 90; i++) {
+  const a = Math.random() * Math.PI * 2;
+  const out = 38 + Math.random() * 120;
+  addTree(Math.cos(a) * (TRACK.rx + out), Math.sin(a) * (TRACK.rz + out));
+}
+for (let i = 0; i < 22; i++) {
+  const a = Math.random() * Math.PI * 2;
+  const f = Math.random() * 0.5;
+  addTree(Math.cos(a) * (TRACK.rx - 40) * f, Math.sin(a) * (TRACK.rz - 40) * f);
+}
+
+// Grandstand near the start
+const stand = new THREE.Mesh(new THREE.BoxGeometry(50, 8, 8), new THREE.MeshStandardMaterial({ color: 0x8899aa }));
+stand.position.set(0, 4, TRACK.rz + TRACK.half + 14);
+stand.castShadow = true;
+scene.add(stand);
+const banner = new THREE.Mesh(new THREE.BoxGeometry(30, 4, 0.5), new THREE.MeshStandardMaterial({ color: 0xffd23f }));
+banner.position.set(0, 10, TRACK.rz + TRACK.half + 9.6);
+scene.add(banner);
+
+// ---------- Game state ----------
+let myId = null;
+let raceState = 'waiting';
+let totalLaps = 3;
+let joined = false;
+const others = {}; // id -> { info, mesh, tag, target }
+const me = { x: 0, z: 0, angle: 0, speed: 0, laps: 0, vx: 0, vz: 0, half: 0, mesh: null, canDrive: false, finished: false };
 const keys = {};
-window.addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; });
+window.addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; if (e.key === ' ') e.preventDefault(); if (e.key.toLowerCase() === 'r') respawn(); });
 window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
 
-const name = (prompt('Your name?') || 'Driver').slice(0, 12);
+const hud = document.getElementById('hud');
+const speedEl = document.getElementById('speed');
+const big = document.getElementById('big');
+const msg = document.getElementById('msg');
+const startBtn = document.getElementById('startRace');
+const board = document.getElementById('board');
 
-socket.on('init', (data) => {
-  myId = data.id;
-  players = data.players;
-  me.x = players[myId].x;
-  me.y = players[myId].y;
-  socket.emit('setName', name);
+// Name tags drawn on a sprite
+function makeTag(text) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 64;
+  const x = c.getContext('2d');
+  x.fillStyle = 'rgba(0,0,0,0.55)';
+  x.fillRect(0, 8, 256, 48);
+  x.fillStyle = '#fff';
+  x.font = 'bold 32px Arial';
+  x.textAlign = 'center';
+  x.fillText(text, 128, 44);
+  const tex = new THREE.CanvasTexture(c);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }));
+  sp.scale.set(6, 1.5, 1);
+  sp.position.y = 3.6;
+  return sp;
+}
+
+// Where each car starts: a grid behind the line, by slot number
+function gridPosition(slot) {
+  const row = Math.floor(slot / 2);
+  const col = slot % 2 ? 1 : -1;
+  // start line is at x=0, z=+rz. Cars face -x? Choose to drive in the direction of increasing angle: at the bottom this is toward +x... use -x for clockwise
+  return { x: -8 - row * 9, z: TRACK.rz + col * 5, angle: -Math.PI / 2 };
+}
+
+function placeAtGrid(slot) {
+  const g = gridPosition(slot);
+  me.x = g.x; me.z = g.z; me.angle = g.angle;
+  me.speed = 0; me.vx = 0; me.vz = 0;
+  me.laps = 0; me.half = 0; me.finished = false;
+}
+
+function respawn() {
+  if (!joined) return;
+  // Put the car back on the nearest point of the centre line
+  const a = Math.atan2(me.z / TRACK.rz, me.x / TRACK.rx);
+  me.x = Math.cos(a) * TRACK.rx;
+  me.z = Math.sin(a) * TRACK.rz;
+  me.angle = Math.atan2(-Math.sin(a) * TRACK.rx, -Math.cos(a) * TRACK.rz * 0) ;
+  const tx = Math.sin(a) * TRACK.rx, tz = -Math.cos(a) * TRACK.rz; // direction of travel (clockwise)
+  me.angle = Math.atan2(tx, tz);
+  me.speed = 0; me.vx = 0; me.vz = 0;
+}
+
+// ---------- Networking ----------
+socket.on('hello', d => { myId = d.id; raceState = d.raceState; totalLaps = d.totalLaps; });
+
+function addOther(p) {
+  if (p.id === myId || others[p.id]) return;
+  const mesh = buildCar(p.car, p.color, p.driver);
+  mesh.add(makeTag(p.name));
+  scene.add(mesh);
+  others[p.id] = { info: p, mesh: mesh, tx: p.x, tz: p.z, ta: p.angle, laps: p.laps };
+  mesh.position.set(p.x, 0, p.z);
+  mesh.rotation.y = p.angle;
+}
+
+socket.on('joined', d => {
+  raceState = d.raceState;
+  const me2 = d.players[myId];
+  placeAtGrid(me2 ? me2.slot : 0);
+  for (const id in d.players) addOther(d.players[id]);
+  setupRaceUi();
 });
-socket.on('playerJoined', p => { players[p.id] = p; });
-socket.on('playerRenamed', d => { if (players[d.id]) players[d.id].name = d.name; });
-socket.on('playerLeft', id => { delete players[id]; });
-socket.on('state', (state) => {
-  for (const id in state) {
+socket.on('playerJoined', p => addOther(p));
+socket.on('playerLeft', id => {
+  if (others[id]) { scene.remove(others[id].mesh); delete others[id]; }
+});
+socket.on('state', st => {
+  for (const id in st) {
     if (id === myId) continue;
-    if (!players[id]) players[id] = state[id];
-    const p = players[id];
-    p.tx = state[id].x; p.ty = state[id].y;
-    p.tangle = state[id].angle;
-    p.laps = state[id].laps;
-    p.name = state[id].name;
-    p.color = state[id].color;
+    if (!others[id]) { addOther(st[id]); continue; }
+    const o = others[id];
+    o.tx = st[id].x; o.tz = st[id].z; o.ta = st[id].angle; o.laps = st[id].laps;
+    o.info.name = st[id].name;
   }
 });
+socket.on('countdown', n => {
+  raceState = 'countdown';
+  big.textContent = n;
+  startBtn.style.display = 'none';
+  board.style.display = 'none';
+  msg.textContent = 'Get ready...';
+});
+socket.on('go', () => {
+  raceState = 'racing';
+  me.canDrive = true;
+  big.textContent = 'GO!';
+  msg.textContent = '';
+  setTimeout(() => { if (big.textContent === 'GO!') big.textContent = ''; }, 1200);
+});
+socket.on('finishBoard', list => {
+  const medals = ['1st', '2nd', '3rd'];
+  board.innerHTML = '<b>Results</b><br>' + list.map((f, i) => (medals[i] || (i + 1) + 'th') + ' - ' + f.name).join('<br>');
+  board.style.display = 'block';
+});
+socket.on('reset', st => {
+  raceState = 'waiting';
+  me.canDrive = false;
+  big.textContent = '';
+  board.style.display = 'none';
+  const mine = st[myId];
+  placeAtGrid(mine ? mine.slot : 0);
+  setupRaceUi();
+});
 
-function updateMe() {
+function setupRaceUi() {
+  if (raceState === 'waiting') {
+    startBtn.style.display = 'block';
+    msg.textContent = 'Wait for friends to join, then press START RACE';
+  }
+}
+startBtn.onclick = () => socket.emit('startRace');
+
+// ---------- Play button ----------
+document.getElementById('playBtn').onclick = () => {
+  chosen.name = (document.getElementById('nameInput').value || 'Driver').trim().slice(0, 12) || 'Driver';
+  menuOpen = false;
+  document.getElementById('menu').style.display = 'none';
+  hud.style.display = 'block';
+  speedEl.style.display = 'block';
+  me.mesh = buildCar(chosen.car, chosen.color, chosen.driver);
+  scene.add(me.mesh);
+  joined = true;
+  socket.emit('join', { name: chosen.name, car: chosen.car, color: chosen.color, driver: chosen.driver });
+};
+
+// ---------- Driving ----------
+const SPECS = {
+  sports: { accel: 34, top: 62, turn: 2.3, grip: 0.9 },
+  muscle: { accel: 38, top: 58, turn: 1.9, grip: 0.8 },
+  rally:  { accel: 30, top: 52, turn: 2.2, grip: 0.7 }
+};
+
+function driveMe(dt) {
+  const spec = SPECS[chosen.car];
   const up = keys['arrowup'] || keys['w'];
   const down = keys['arrowdown'] || keys['s'];
   const left = keys['arrowleft'] || keys['a'];
   const right = keys['arrowright'] || keys['d'];
+  const brake = keys[' '];
 
-  if (up) me.speed += 0.12;
-  if (down) me.speed -= 0.15;
-  me.speed *= 0.985;
-  me.speed = Math.max(-2, Math.min(5, me.speed));
-
-  if (Math.abs(me.speed) > 0.2) {
-    const dir = me.speed > 0 ? 1 : -1;
-    if (left) me.angle -= 0.045 * dir;
-    if (right) me.angle += 0.045 * dir;
+  if (me.canDrive && !me.finished) {
+    if (up) me.speed += spec.accel * dt;
+    if (down) me.speed -= spec.accel * 1.3 * dt;
   }
+  if (brake) me.speed *= (1 - 2.2 * dt);
 
-  const nx = me.x + Math.sin(me.angle) * me.speed;
-  const ny = me.y - Math.cos(me.angle) * me.speed;
+  // Drag and off-road slowdown
+  const edge = trackValue(me.x, me.z);
+  const onRoad = edge < 1.0;
+  const drag = onRoad ? 0.35 : 2.2;
+  me.speed -= me.speed * drag * dt;
+  const maxSpeed = onRoad ? spec.top : spec.top * 0.4;
+  me.speed = Math.max(-18, Math.min(maxSpeed, me.speed));
 
-  if (onTrack(nx, ny)) {
-    me.x = nx; me.y = ny;
-  } else {
-    me.speed *= 0.5; // slow down when you hit the grass edge
-  }
+  // Steering depends on speed
+  const steerPower = Math.min(1, Math.abs(me.speed) / 12);
+  const dir = me.speed >= 0 ? 1 : -1;
+  if (left) me.angle += spec.turn * steerPower * dir * dt;
+  if (right) me.angle -= spec.turn * steerPower * dir * dt;
 
-  // Lap counting: pass the four sides of the track in order.
-  const dx = me.x - CX, dy = me.y - CY;
-  if (me.checkpoint === 0 && dx < -150 && Math.abs(dy) < 40) me.checkpoint = 1;
-  else if (me.checkpoint === 1 && dy < -120 && Math.abs(dx) < 40) me.checkpoint = 2;
-  else if (me.checkpoint === 2 && dx > 150 && Math.abs(dy) < 40) me.checkpoint = 3;
-  else if (me.checkpoint === 3 && dy > 120 && Math.abs(dx) < 40) {
-    me.checkpoint = 0;
-    me.laps++;
-  }
-}
+  // Velocity follows the car direction, with some sideways slip
+  const fx = Math.sin(me.angle), fz = Math.cos(me.angle);
+  const tvx = fx * me.speed, tvz = fz * me.speed;
+  const k = Math.min(1, (brake ? 1.2 : spec.grip * 6) * dt);
+  me.vx += (tvx - me.vx) * k;
+  me.vz += (tvz - me.vz) * k;
 
-function drawCar(x, y, angle, color, label) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(angle);
-  ctx.fillStyle = color;
-  ctx.fillRect(-8, -14, 16, 28);
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(-6, -12, 12, 7);
-  ctx.restore();
-  ctx.fillStyle = '#fff';
-  ctx.font = '12px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(label, x, y - 20);
-}
+  const oldX = me.x, oldZ = me.z;
+  me.x += me.vx * dt;
+  me.z += me.vz * dt;
 
-function draw() {
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-  // Track
-  ctx.fillStyle = '#555';
-  ctx.beginPath();
-  ctx.ellipse(CX, CY, OUTER.rx, OUTER.ry, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#2d6a3e';
-  ctx.beginPath();
-  ctx.ellipse(CX, CY, INNER.rx, INNER.ry, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Start line
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(CX - 30, CY + INNER.ry, 4, OUTER.ry - INNER.ry);
-
-  // Other players, smoothed toward their latest position
-  for (const id in players) {
-    if (id === myId) continue;
-    const p = players[id];
-    if (p.tx !== undefined) {
-      p.x += (p.tx - p.x) * 0.25;
-      p.y += (p.ty - p.y) * 0.25;
-      p.angle += (p.tangle - p.angle) * 0.25;
+  // Bump into other cars
+  for (const id in others) {
+    const o = others[id];
+    const dx = me.x - o.mesh.position.x, dz = me.z - o.mesh.position.z;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    if (d < 3.6 && d > 0.001) {
+      const push = (3.6 - d);
+      me.x += (dx / d) * push * 0.6;
+      me.z += (dz / d) * push * 0.6;
+      me.vx += (dx / d) * push * 3;
+      me.vz += (dz / d) * push * 3;
+      me.speed *= 0.97;
     }
-    drawCar(p.x, p.y, p.angle, p.color, p.name);
   }
 
-  // Me
-  const myColor = players[myId] ? players[myId].color : '#fff';
-  drawCar(me.x, me.y, me.angle, myColor, name + ' (you)');
-}
-
-function updateHud() {
-  const list = Object.values(players)
-    .map(p => (p.id === myId ? name : p.name) + ': ' + (p.id === myId ? me.laps : (p.laps || 0)))
-    .join('   |   ');
-  hud.textContent = 'Laps  ->  ' + list;
-}
-
-function loop() {
-  if (myId) {
-    updateMe();
-    draw();
-    updateHud();
+  // Lap counting by angle around the oval. Cars drive clockwise as seen from above.
+  const ang = Math.atan2(me.z / TRACK.rz, me.x / TRACK.rx); // -PI..PI
+  // half: 0 = start half (bottom to left), 1 = passed the top
+  if (me.canDrive && !me.finished) {
+    if (me.half === 0 && Math.abs(ang + Math.PI / 2) < 0.35) me.half = 1;      // reached top (z negative)
+    else if (me.half === 1 && Math.abs(ang - Math.PI / 2) < 0.12 && me.x > -2) {
+      // crossed the start line at the bottom going the right way
+      me.half = 0;
+      me.laps++;
+      if (me.laps >= totalLaps) {
+        me.finished = true;
+        socket.emit('finished');
+        msg.textContent = 'You finished! Waiting for the others...';
+      }
+    }
   }
+}
+
+// ---------- Main loop ----------
+let last = performance.now();
+let sendTimer = 0;
+function resize() {
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+}
+resize();
+window.addEventListener('resize', resize);
+
+function placement() {
+  const list = [{ name: chosen.name, laps: me.laps, prog: progress(me.x, me.z), me: true }];
+  for (const id in others) {
+    const o = others[id];
+    list.push({ name: o.info.name, laps: o.laps || 0, prog: progress(o.mesh.position.x, o.mesh.position.z) });
+  }
+  list.sort((a, b) => (b.laps + b.prog) - (a.laps + a.prog));
+  return list;
+}
+function progress(x, z) {
+  // 0..1 around the lap, measured clockwise from the start line
+  const ang = Math.atan2(z / TRACK.rz, x / TRACK.rx);
+  let t = (Math.PI / 2 - ang) / (Math.PI * 2);
+  t = ((t % 1) + 1) % 1;
+  return t;
+}
+
+function loop(now) {
   requestAnimationFrame(loop);
-}
-loop();
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (!joined) { renderer.render(scene, camera); return; }
 
-// Tell the server where we are 20 times a second.
-setInterval(() => {
-  if (myId) socket.emit('update', { x: me.x, y: me.y, angle: me.angle, laps: me.laps });
-}, 50);
+  driveMe(dt);
+
+  // My mesh
+  me.mesh.position.set(me.x, 0, me.z);
+  me.mesh.rotation.y = me.angle;
+
+  // Other cars glide toward their latest position
+  for (const id in others) {
+    const o = others[id];
+    o.mesh.position.x += (o.tx - o.mesh.position.x) * 0.25;
+    o.mesh.position.z += (o.tz - o.mesh.position.z) * 0.25;
+    let da = o.ta - o.mesh.rotation.y;
+    while (da > Math.PI) da -= Math.PI * 2;
+    while (da < -Math.PI) da += Math.PI * 2;
+    o.mesh.rotation.y += da * 0.25;
+  }
+
+  // Chase camera behind the car
+  const back = 11 + Math.min(4, Math.abs(me.speed) * 0.05);
+  const camX = me.x - Math.sin(me.angle) * back;
+  const camZ = me.z - Math.cos(me.angle) * back;
+  camera.position.x += (camX - camera.position.x) * Math.min(1, 6 * dt);
+  camera.position.y += (5.5 - camera.position.y) * Math.min(1, 6 * dt);
+  camera.position.z += (camZ - camera.position.z) * Math.min(1, 6 * dt);
+  camera.lookAt(me.x + Math.sin(me.angle) * 8, 1.5, me.z + Math.cos(me.angle) * 8);
+  camera.fov += ((62 + Math.min(18, Math.abs(me.speed) * 0.3)) - camera.fov) * 0.1;
+  camera.updateProjectionMatrix();
+
+  // Sun follows the player so shadows stay sharp
+  sun.position.set(me.x + 80, 140, me.z + 60);
+  sun.target.position.set(me.x, 0, me.z);
+
+  // HUD
+  const order = placement();
+  const myPos = order.findIndex(p => p.me) + 1;
+  hud.innerHTML = '<b>Lap ' + Math.min(me.laps + 1, totalLaps) + ' / ' + totalLaps + '</b><br>Position ' + myPos + ' of ' + order.length + '<br>' +
+    order.slice(0, 5).map((p, i) => (i + 1) + '. ' + p.name).join('<br>');
+  speedEl.textContent = Math.round(Math.abs(me.speed) * 3.6) + ' km/h';
+
+  // Send my position 20 times a second
+  sendTimer += dt;
+  if (sendTimer > 0.05) {
+    sendTimer = 0;
+    socket.emit('update', { x: me.x, z: me.z, angle: me.angle, speed: me.speed, laps: me.laps });
+  }
+
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(loop);
 </script>
 </body>
 </html>
