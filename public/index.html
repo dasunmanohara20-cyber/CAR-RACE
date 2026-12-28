@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Car Race</title>
+<style>
+  body { margin: 0; background: #111; color: #fff; font-family: sans-serif; text-align: center; }
+  canvas { background: #2d6a3e; display: block; margin: 10px auto; border: 3px solid #fff; }
+  #hud { font-size: 18px; margin: 6px; }
+</style>
+</head>
+<body>
+<div id="hud">Connecting...</div>
+<canvas id="game" width="800" height="640"></canvas>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const hud = document.getElementById('hud');
+const socket = io();
+
+let myId = null;
+let players = {};
+
+// The track is a ring: drive between the inner and outer ovals.
+const CX = 400, CY = 320;
+const OUTER = { rx: 360, ry: 290 };
+const INNER = { rx: 200, ry: 140 };
+
+function onTrack(x, y) {
+  const o = ((x - CX) / OUTER.rx) ** 2 + ((y - CY) / OUTER.ry) ** 2;
+  const i = ((x - CX) / INNER.rx) ** 2 + ((y - CY) / INNER.ry) ** 2;
+  return o <= 1 && i >= 1;
+}
+
+const me = { x: 400, y: 560, angle: 0, speed: 0, laps: 0, checkpoint: 0 };
+const keys = {};
+window.addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; });
+window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+
+const name = (prompt('Your name?') || 'Driver').slice(0, 12);
+
+socket.on('init', (data) => {
+  myId = data.id;
+  players = data.players;
+  me.x = players[myId].x;
+  me.y = players[myId].y;
+  socket.emit('setName', name);
+});
+socket.on('playerJoined', p => { players[p.id] = p; });
+socket.on('playerRenamed', d => { if (players[d.id]) players[d.id].name = d.name; });
+socket.on('playerLeft', id => { delete players[id]; });
+socket.on('state', (state) => {
+  for (const id in state) {
+    if (id === myId) continue;
+    if (!players[id]) players[id] = state[id];
+    const p = players[id];
+    p.tx = state[id].x; p.ty = state[id].y;
+    p.tangle = state[id].angle;
+    p.laps = state[id].laps;
+    p.name = state[id].name;
+    p.color = state[id].color;
+  }
+});
+
+function updateMe() {
+  const up = keys['arrowup'] || keys['w'];
+  const down = keys['arrowdown'] || keys['s'];
+  const left = keys['arrowleft'] || keys['a'];
+  const right = keys['arrowright'] || keys['d'];
+
+  if (up) me.speed += 0.12;
+  if (down) me.speed -= 0.15;
+  me.speed *= 0.985;
+  me.speed = Math.max(-2, Math.min(5, me.speed));
+
+  if (Math.abs(me.speed) > 0.2) {
+    const dir = me.speed > 0 ? 1 : -1;
+    if (left) me.angle -= 0.045 * dir;
+    if (right) me.angle += 0.045 * dir;
+  }
+
+  const nx = me.x + Math.sin(me.angle) * me.speed;
+  const ny = me.y - Math.cos(me.angle) * me.speed;
+
+  if (onTrack(nx, ny)) {
+    me.x = nx; me.y = ny;
+  } else {
+    me.speed *= 0.5; // slow down when you hit the grass edge
+  }
+
+  // Lap counting: pass the four sides of the track in order.
+  const dx = me.x - CX, dy = me.y - CY;
+  if (me.checkpoint === 0 && dx < -150 && Math.abs(dy) < 40) me.checkpoint = 1;
+  else if (me.checkpoint === 1 && dy < -120 && Math.abs(dx) < 40) me.checkpoint = 2;
+  else if (me.checkpoint === 2 && dx > 150 && Math.abs(dy) < 40) me.checkpoint = 3;
+  else if (me.checkpoint === 3 && dy > 120 && Math.abs(dx) < 40) {
+    me.checkpoint = 0;
+    me.laps++;
+  }
+}
+
+function drawCar(x, y, angle, color, label) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.fillStyle = color;
+  ctx.fillRect(-8, -14, 16, 28);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(-6, -12, 12, 7);
+  ctx.restore();
+  ctx.fillStyle = '#fff';
+  ctx.font = '12px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(label, x, y - 20);
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Track
+  ctx.fillStyle = '#555';
+  ctx.beginPath();
+  ctx.ellipse(CX, CY, OUTER.rx, OUTER.ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#2d6a3e';
+  ctx.beginPath();
+  ctx.ellipse(CX, CY, INNER.rx, INNER.ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Start line
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(CX - 30, CY + INNER.ry, 4, OUTER.ry - INNER.ry);
+
+  // Other players, smoothed toward their latest position
+  for (const id in players) {
+    if (id === myId) continue;
+    const p = players[id];
+    if (p.tx !== undefined) {
+      p.x += (p.tx - p.x) * 0.25;
+      p.y += (p.ty - p.y) * 0.25;
+      p.angle += (p.tangle - p.angle) * 0.25;
+    }
+    drawCar(p.x, p.y, p.angle, p.color, p.name);
+  }
+
+  // Me
+  const myColor = players[myId] ? players[myId].color : '#fff';
+  drawCar(me.x, me.y, me.angle, myColor, name + ' (you)');
+}
+
+function updateHud() {
+  const list = Object.values(players)
+    .map(p => (p.id === myId ? name : p.name) + ': ' + (p.id === myId ? me.laps : (p.laps || 0)))
+    .join('   |   ');
+  hud.textContent = 'Laps  ->  ' + list;
+}
+
+function loop() {
+  if (myId) {
+    updateMe();
+    draw();
+    updateHud();
+  }
+  requestAnimationFrame(loop);
+}
+loop();
+
+// Tell the server where we are 20 times a second.
+setInterval(() => {
+  if (myId) socket.emit('update', { x: me.x, y: me.y, angle: me.angle, laps: me.laps });
+}, 50);
+</script>
+</body>
+</html>
